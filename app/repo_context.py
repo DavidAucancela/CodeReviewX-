@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import base64
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from app.sandbox import resolve_in_repo, safe_env
 from config.settings import CLONE_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -21,20 +24,40 @@ def clone_pr_repo(repo: str, head_sha: str, token: str) -> str | None:
     motivo (git no instalado, timeout, permisos, red) — nunca debe tumbar
     el pipeline; el caller cae al fallback de Contents API.
     """
-    repo_dir = tempfile.mkdtemp(prefix="pr-")
-    remote_url = f"https://x-access-token:{token}@github.com/{repo}.git"
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        logger.warning("Repo o SHA con formato inesperado — no se clona")
+        return None
 
+    repo_dir = tempfile.mkdtemp(prefix="pr-")
+    url = f"https://github.com/{repo}.git"
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+
+    # El token viaja solo por el entorno del fetch: ni en .git/config ni en
+    # los argumentos del proceso.
+    base_env = safe_env({
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+    })
+    auth_env = {
+        **base_env,
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+    }
+
+    git = ["git", "-C", repo_dir, "-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false"]
     steps = [
-        ["git", "init", "-q", repo_dir],
-        ["git", "-C", repo_dir, "remote", "add", "origin", remote_url],
-        ["git", "-C", repo_dir, "fetch", "--depth", "1", "origin", head_sha],
-        ["git", "-C", repo_dir, "checkout", "-q", "FETCH_HEAD"],
+        (["git", "init", "-q", "--template=", repo_dir], base_env),
+        (git + ["fetch", "--depth", "1", "--no-recurse-submodules", url, head_sha], auth_env),
+        (git + ["checkout", "-q", "FETCH_HEAD"], base_env),
     ]
 
     try:
-        for step in steps:
+        for step, env in steps:
             subprocess.run(
                 step,
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=CLONE_TIMEOUT_SECONDS,
@@ -61,12 +84,13 @@ def cleanup_repo(repo_path: str | None) -> None:
 
 
 def read_file(repo_path: str, filename: str) -> str | None:
-    """Lee un archivo del working tree clonado. None si no existe o no es legible."""
+    """Lee un archivo del working tree clonado. None si no existe, no es legible
+    o no es un archivo regular propio del repo (ver resolve_in_repo)."""
     try:
-        path = Path(repo_path) / filename
-        if not path.is_file():
+        path = resolve_in_repo(repo_path, filename)
+        if not path:
             return None
-        return path.read_text(encoding="utf-8", errors="replace")
+        return Path(path).read_text(encoding="utf-8", errors="replace")
     except Exception as e:
         logger.warning(f"Error leyendo {filename} del clon: {e}")
         return None

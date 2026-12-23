@@ -95,6 +95,14 @@ def get_private_key() -> str:
 
 SUPPORTED_EXTENSIONS = {".py", ".js", ".ts", ".jsx", ".tsx"}
 
+# La App es pública: cualquiera puede instalarla. Solo se revisan repos de estas
+# cuentas. `or` para que una variable vacía no deje la lista vacía.
+ALLOWED_ACCOUNTS = {
+    a.strip().lower()
+    for a in (os.getenv("ALLOWED_ACCOUNTS") or "DavidAucancela,Innovaders-ExpoClean").split(",")
+    if a.strip()
+}
+
 # --- Panel de patrones (falsos positivos conocidos) ---
 
 # Repo propio (no el de los PRs que se revisan) donde vive
