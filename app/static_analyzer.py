@@ -6,15 +6,16 @@ import subprocess
 import tempfile
 import os
 
+from app.sandbox import safe_env
+
 logger = logging.getLogger(__name__)
 
 
 def analyze_python(code: str, filename: str, file_path: str | None = None) -> list[dict]:
     """
-    Corre ruff sobre el archivo Python. Si file_path apunta a un archivo real
-    dentro de un repo clonado, lo analiza ahí mismo (imports y pyproject.toml
-    reales se resuelven). Si no, cae al modo aislado: escribe `code` (hoy,
-    solo las líneas '+' del diff) a un temp file sin contexto del proyecto.
+    Corre ruff sobre el archivo Python: el real del repo clonado (file_path) o,
+    si no hay, un temp file con `code` (las líneas '+' del diff). Siempre con
+    --isolated: la configuración del repo analizado nunca se carga.
     Retorna lista de {line, message, code}.
     """
     tmp_path = None
@@ -29,9 +30,11 @@ def analyze_python(code: str, filename: str, file_path: str | None = None) -> li
 
     try:
         result = subprocess.run(
-            ["ruff", "check", "--output-format=json", target_path],
+            ["ruff", "check", "--isolated", "--no-cache", "--output-format=json", target_path],
             capture_output=True,
             text=True,
+            env=safe_env(),
+            cwd=tempfile.gettempdir(),
         )
         issues = []
         if result.stdout:
@@ -56,9 +59,9 @@ def analyze_python(code: str, filename: str, file_path: str | None = None) -> li
 
 def analyze_javascript(code: str, filename: str, file_path: str | None = None) -> list[dict]:
     """
-    Corre eslint sobre el archivo JS/TS. Con file_path (repo clonado) usa el
-    .eslintrc real del proyecto; en modo aislado fuerza --no-eslintrc y un
-    entorno genérico porque no hay config del proyecto disponible.
+    Corre eslint sobre el archivo JS/TS. NUNCA carga config, plugins ni parsers
+    del repo analizado: un .eslintrc.js es código arbitrario que se ejecutaría
+    en este servidor.
     Retorna lista de {line, message, rule}.
     """
     tmp_path = None
@@ -73,13 +76,22 @@ def analyze_javascript(code: str, filename: str, file_path: str | None = None) -
             tmp_path = tmp.name
         target_path = tmp_path
 
-    cmd = ["eslint", "--format=json"]
-    if tmp_path:
-        cmd += ["--no-eslintrc", "--env=es2021,node"]
-    cmd.append(target_path)
+    cmd = [
+        "eslint", "--format=json",
+        "--no-eslintrc", "--no-inline-config", "--no-ignore",
+        "--env=es2021,node", "--parser-options=sourceType:module",
+        target_path,
+    ]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            # Sin esto, ESLint 8 busca un eslint.config.js (flat config) en el cwd.
+            env=safe_env({"ESLINT_USE_FLAT_CONFIG": "false"}),
+            cwd=tempfile.gettempdir(),
+        )
         issues = []
         if result.stdout:
             raw = json.loads(result.stdout)

@@ -21,7 +21,7 @@ from app.webhook_handler import verify_signature, parse_pr_event  # noqa: E402
 from app.pipeline import run_review_pipeline  # noqa: E402
 from app.semantic_analyzer import MODEL  # noqa: E402
 from app import patterns_store, dashboard_store  # noqa: E402
-from config.settings import LLM_PROVIDER, PATTERNS_ADMIN_TOKEN, SELF_REPO  # noqa: E402
+from config.settings import ALLOWED_ACCOUNTS, LLM_PROVIDER, PATTERNS_ADMIN_TOKEN, SELF_REPO  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +169,14 @@ async def webhook(
 
     if not pr_data:
         return {"ignored": True, "reason": "acción no relevante"}
+
+    owner = (pr_data["repo_full_name"] or "").split("/")[0]
+    if owner.lower() not in ALLOWED_ACCOUNTS:
+        logger.warning(
+            f"Instalación no permitida ignorada: {pr_data['repo_full_name']} "
+            f"(installation_id={pr_data['installation_id']})"
+        )
+        return {"ignored": True, "reason": "cuenta no permitida"}
 
     logger.info(f"PR recibido: {pr_data['repo_full_name']}#{pr_data['pr_number']} ({pr_data['action']})")
 

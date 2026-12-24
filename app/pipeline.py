@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import logging
-import os
 from app.github_client import get_installation_token, get_pr_files, get_file_content, post_review
 from app.diff_parser import extract_file_contexts
 from app.repo_context import clone_pr_repo, cleanup_repo, read_file
+from app.sandbox import resolve_in_repo
 from app.static_analyzer import run_static_analysis
 from app.semantic_analyzer import analyze_semantically
 from config.settings import (
@@ -170,7 +170,7 @@ def _analyze_and_review(
         ]
         new_code = "\n".join(new_code_lines)
 
-        file_path = os.path.join(repo_path, ctx["filename"]) if repo_path else None
+        file_path = resolve_in_repo(repo_path, ctx["filename"]) if repo_path else None
         static_issues = run_static_analysis(
             ctx["language"], new_code, ctx["filename"], file_path
         )
